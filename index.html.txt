@@ -1,0 +1,449 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { 
+  Send, Bot, User, Trash2, Sparkles, StopCircle, Cpu, 
+  Image as ImageIcon, Volume2, Loader2, Paperclip, 
+  FileText, X, Lightbulb, Wand2, PlusCircle, AlertCircle,
+  MessageSquare, Compass, Pencil, Code, ArrowLeft, Zap, Shield, Brain,
+  Link as LinkIcon, Globe
+} from 'lucide-react';
+
+// API Key Setup
+const apiKey = ""; 
+
+// --- Shared Styles & Components ---
+const GlassCard = ({ children, className = "" }) => (
+  <div className={`bg-slate-900/50 backdrop-blur-xl border border-slate-700/50 rounded-[24px] ${className}`}>
+    {children}
+  </div>
+);
+
+// --- Chat Application Component ---
+const ChatApp = ({ onExit }) => {
+  const [messages, setMessages] = useState([
+    {
+      id: 1,
+      text: "أهلاً بك في Vortex PRO! أنا مساعدك الذكي، يمكنك الآن إرسال (نصوص، صور، أو روابط مواقع) وسأقوم بتحليلها لك فوراً. كيف يمكنني مساعدتك؟",
+      sender: 'ai',
+      timestamp: new Date()
+    }
+  ]);
+  const [inputValue, setInputValue] = useState('');
+  const [isTyping, setIsTyping] = useState(false);
+  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+  const [selectedImage, setSelectedImage] = useState(null);
+  const [linkInput, setLinkInput] = useState('');
+  const [showLinkInput, setShowLinkInput] = useState(false);
+  
+  const fileInputRef = useRef(null);
+  const messagesEndRef = useRef(null);
+
+  const starterPrompts = [
+    { text: "حلل لي محتوى هذا الرابط: https://www.google.com", icon: <Globe className="w-4 h-4 text-cyan-400" /> },
+    { text: "اكتب لي خطة عمل لمشروع تقني ناشئ", icon: <Compass className="w-4 h-4 text-cyan-400" /> },
+    { text: "اشرح لي نظرية النسبية بأسلوب بسيط", icon: <Lightbulb className="w-4 h-4 text-yellow-400" /> },
+    { text: "حلل لي هذه الصورة المرفقة", icon: <ImageIcon className="w-4 h-4 text-emerald-400" /> }
+  ];
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, isTyping]);
+
+  const fetchWithRetry = async (url, options, retries = 5, backoff = 1000) => {
+    try {
+      const response = await fetch(url, options);
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      if (retries > 0) {
+        await new Promise(resolve => setTimeout(resolve, backoff));
+        return fetchWithRetry(url, options, retries - 1, backoff * 2);
+      }
+      throw error;
+    }
+  };
+
+  const askGemini = async (prompt, systemPrompt = "أنت مساعد ذكي خبير.", base64Image = null, link = null) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+    
+    let fullPrompt = prompt;
+    if (link) {
+        fullPrompt = `يرجى تحليل الرابط التالي والإجابة على سؤالي المتعلق به: ${link}. السؤال: ${prompt || "ما هو محتوى هذا الرابط؟"}`;
+    }
+
+    let parts = [{ text: fullPrompt }];
+    if (base64Image) {
+      parts.push({
+        inlineData: {
+          mimeType: "image/png",
+          data: base64Image.split(',')[1]
+        }
+      });
+    }
+
+    const payload = {
+      contents: [{ role: "user", parts }],
+      systemInstruction: { parts: [{ text: systemPrompt }] }
+    };
+
+    try {
+      const data = await fetchWithRetry(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      return data.candidates?.[0]?.content?.parts?.[0]?.text || "عذراً، لم أستطع معالجة هذا الطلب.";
+    } catch (error) {
+      return "عذراً، حدث خطأ أثناء الاتصال بالمحرك الذكي.";
+    }
+  };
+
+  const handleSendMessage = async (e) => {
+    if (e) e.preventDefault();
+    if ((!inputValue.trim() && !selectedImage && !linkInput.trim()) || isTyping) return;
+
+    const userText = inputValue;
+    const userImg = selectedImage;
+    const userLink = linkInput;
+
+    setMessages(prev => [...prev, { 
+        id: Date.now(), 
+        text: userText || (userLink ? `تحليل الرابط: ${userLink}` : "حلل الصورة"), 
+        sender: 'user', 
+        image: userImg,
+        link: userLink,
+        timestamp: new Date() 
+    }]);
+
+    setInputValue(''); 
+    setSelectedImage(null); 
+    setLinkInput('');
+    setShowLinkInput(false);
+    setIsTyping(true);
+
+    const response = await askGemini(userText, "أنت مساعد ذكي يجيب باللغة العربية بأسلوب احترافي.", userImg, userLink);
+    
+    setMessages(prev => [...prev, { id: Date.now() + 1, text: response, sender: 'ai', timestamp: new Date() }]);
+    setIsTyping(false);
+  };
+
+  const generateImage = async (prompt) => {
+    if (!prompt.trim()) return;
+    setIsGeneratingImage(true);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${apiKey}`;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instances: { prompt }, parameters: { sampleCount: 1 } })
+      });
+      const data = await response.json();
+      if (data.predictions?.[0]) {
+        const imageUrl = `data:image/png;base64,${data.predictions[0].bytesBase64Encoded}`;
+        setMessages(prev => [...prev, {
+          id: Date.now(),
+          type: 'image',
+          image: imageUrl,
+          text: `تم توليد الصورة: "${prompt}"`,
+          sender: 'ai',
+          timestamp: new Date()
+        }]);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsGeneratingImage(false);
+    }
+  };
+
+  return (
+    <div dir="rtl" className="flex flex-col h-screen bg-slate-950 text-slate-200 font-sans overflow-hidden selection:bg-cyan-500/30">
+      
+      {/* Background Decor */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-[-5%] right-[-5%] w-[35%] h-[35%] bg-cyan-500/10 blur-[100px] rounded-full"></div>
+        <div className="absolute bottom-[-5%] left-[-5%] w-[35%] h-[35%] bg-purple-600/10 blur-[100px] rounded-full"></div>
+      </div>
+
+      {/* Header */}
+      <header className="relative z-30 backdrop-blur-xl bg-slate-900/60 border-b border-slate-800 px-6 py-4 flex items-center justify-between shadow-lg">
+        <div className="flex items-center gap-4">
+          <button onClick={onExit} className="p-2 hover:bg-slate-800 rounded-full text-slate-400 transition-colors">
+            <ArrowLeft className="w-5 h-5 rtl:rotate-180" />
+          </button>
+          <div className="bg-gradient-to-br from-cyan-500 to-purple-600 p-2 rounded-xl shadow-lg shadow-cyan-500/20">
+            <Cpu className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold tracking-tight text-white leading-tight">
+              Vortex <span className="text-cyan-400 font-black">PRO</span>
+            </h1>
+            <div className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-pulse"></span>
+              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest">Active Intelligence</span>
+            </div>
+          </div>
+        </div>
+        
+        <div className="flex items-center gap-2">
+          <button 
+            onClick={() => setMessages([{ id: Date.now(), text: "بدأت جلسة جديدة!", sender: 'ai', timestamp: new Date() }])}
+            className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-full transition-all text-xs font-bold text-white shadow-sm active:scale-95"
+          >
+            <PlusCircle className="w-4 h-4 text-cyan-400" />
+            <span className="hidden sm:inline">دردشة جديدة</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Chat Area */}
+      <main className="relative z-10 flex-1 overflow-y-auto p-4 md:p-8 space-y-8 custom-scrollbar">
+        <div className="max-w-4xl mx-auto space-y-8">
+          
+          {messages.length === 1 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-8 animate-in fade-in slide-in-from-top-4 duration-500">
+              {starterPrompts.map((prompt, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => {
+                      if(prompt.text.includes("http")) {
+                          setLinkInput("https://www.google.com");
+                          setShowLinkInput(true);
+                      } else {
+                          setInputValue(prompt.text);
+                      }
+                  }}
+                  className="flex items-center gap-4 p-4 bg-slate-900/40 hover:bg-slate-800/60 border border-slate-800 hover:border-cyan-500/30 rounded-2xl text-right transition-all hover:shadow-cyan-500/5 group"
+                >
+                  <div className="bg-slate-800 p-2.5 rounded-xl group-hover:bg-slate-700 transition-colors">
+                    {prompt.icon}
+                  </div>
+                  <span className="text-sm font-semibold text-slate-300">
+                    {prompt.text}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {messages.map((msg) => (
+            <div key={msg.id} className={`flex items-start gap-4 group animate-in ${msg.sender === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 shadow-lg ${
+                msg.sender === 'user' ? 'bg-slate-700 border border-slate-600' : 'bg-gradient-to-br from-cyan-600 to-purple-700 border border-slate-500'
+              }`}>
+                {msg.sender === 'user' ? <User className="w-5 h-5 text-white" /> : <Bot className="w-5 h-5 text-white" />}
+              </div>
+
+              <div className={`relative max-w-[85%] ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}>
+                <div className={`px-5 py-4 rounded-[22px] text-[15px] leading-relaxed border shadow-xl transition-all ${
+                  msg.sender === 'user' 
+                    ? 'bg-cyan-600/20 border-cyan-500/30 text-white rounded-tr-none' 
+                    : 'bg-slate-900/80 border-slate-700 text-slate-200 rounded-tl-none'
+                }`}>
+                  {msg.link && (
+                    <div className="mb-3 flex items-center gap-3 p-3 bg-slate-800/50 rounded-xl border border-cyan-500/20">
+                        <Globe className="w-5 h-5 text-cyan-400" />
+                        <span className="text-xs text-cyan-300 truncate font-mono">{msg.link}</span>
+                    </div>
+                  )}
+                  {msg.image && (
+                    <div className="mb-4 overflow-hidden rounded-xl border border-slate-700">
+                      <img src={msg.image} alt="Content" className="w-full max-h-72 object-cover" />
+                    </div>
+                  )}
+                  <div className="prose prose-invert max-w-none whitespace-pre-wrap">{msg.text}</div>
+                  <div className="flex items-center gap-3 mt-3 pt-3 border-t border-white/5 opacity-40 text-[10px]">
+                    <span>{msg.timestamp.toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+          
+          {isTyping && (
+            <div className="flex gap-4 animate-pulse">
+              <div className="w-10 h-10 bg-slate-800 rounded-2xl"></div>
+              <div className="bg-slate-900/80 border border-slate-800 px-6 py-4 rounded-2xl rounded-tl-none flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 bg-cyan-500 rounded-full animate-bounce"></span>
+                <span className="w-1.5 h-1.5 bg-cyan-500 rounded-full animate-bounce delay-75"></span>
+                <span className="w-1.5 h-1.5 bg-cyan-500 rounded-full animate-bounce delay-150"></span>
+              </div>
+            </div>
+          )}
+          <div ref={messagesEndRef} className="h-4" />
+        </div>
+      </main>
+
+      {/* Input Bar */}
+      <footer className="relative z-30 p-6 pt-2 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent">
+        <div className="max-w-4xl mx-auto">
+          
+          {/* Active Attachments Preview */}
+          <div className="flex gap-2 mb-3">
+              {selectedImage && (
+                <div className="flex items-center gap-3 p-2 bg-slate-900 border border-cyan-500/30 rounded-2xl w-fit shadow-2xl animate-in slide-in-from-bottom-2">
+                  <div className="relative">
+                    <img src={selectedImage} className="w-12 h-12 rounded-lg object-cover" />
+                    <button onClick={() => setSelectedImage(null)} className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-0.5 shadow-md hover:scale-110 transition-transform"><X className="w-3 h-3" /></button>
+                  </div>
+                </div>
+              )}
+              {showLinkInput && (
+                <div className="flex items-center gap-2 p-2 bg-slate-900 border border-purple-500/30 rounded-2xl w-full max-w-sm shadow-2xl animate-in slide-in-from-bottom-2">
+                    <LinkIcon className="w-4 h-4 text-purple-400 mr-2" />
+                    <input 
+                        type="url" 
+                        value={linkInput}
+                        onChange={(e) => setLinkInput(e.target.value)}
+                        placeholder="أدخل رابط الموقع هنا..."
+                        className="bg-transparent text-xs text-white focus:outline-none flex-1"
+                        autoFocus
+                    />
+                    <button onClick={() => { setShowLinkInput(false); setLinkInput(''); }} className="p-1 hover:bg-slate-800 rounded-full"><X className="w-4 h-4 text-slate-500" /></button>
+                </div>
+              )}
+          </div>
+
+          <div className="bg-slate-900 border-2 border-slate-800 rounded-[28px] p-1.5 shadow-2xl focus-within:border-cyan-500/40 transition-all">
+            <form onSubmit={handleSendMessage} className="flex items-center gap-1">
+              
+              <div className="flex items-center">
+                  <button 
+                    type="button" onClick={() => fileInputRef.current.click()}
+                    className="p-3 text-slate-500 hover:text-cyan-400 hover:bg-slate-800 rounded-full transition-all"
+                    title="إرفاق صورة"
+                  >
+                    <ImageIcon className="w-5 h-5" />
+                  </button>
+                  
+                  <button 
+                    type="button" onClick={() => setShowLinkInput(!showLinkInput)}
+                    className={`p-3 rounded-full transition-all ${showLinkInput ? 'text-purple-400 bg-purple-500/10' : 'text-slate-500 hover:text-purple-400 hover:bg-slate-800'}`}
+                    title="إضافة رابط"
+                  >
+                    <LinkIcon className="w-5 h-5" />
+                  </button>
+              </div>
+
+              <input type="file" ref={fileInputRef} hidden accept="image/*" onChange={(e) => {
+                const file = e.target.files[0];
+                if (file) {
+                  const reader = new FileReader();
+                  reader.onloadend = () => setSelectedImage(reader.result);
+                  reader.readAsDataURL(file);
+                }
+              }} />
+
+              <input
+                type="text" value={inputValue} onChange={(e) => setInputValue(e.target.value)}
+                placeholder={showLinkInput ? "أضف تعليقاً على الرابط أو أرسله مباشرة..." : "اسأل Vortex أو أرسل صورة/رابط..."}
+                className="flex-1 bg-transparent py-3 px-3 focus:outline-none text-[15px] text-white placeholder:text-slate-500"
+              />
+              
+              <div className="flex items-center gap-1 px-1">
+                <button 
+                  type="button" disabled={!inputValue.trim() || isGeneratingImage}
+                  onClick={() => generateImage(inputValue)}
+                  className="p-3 text-slate-500 hover:text-purple-400 hover:bg-slate-800 rounded-full transition-all disabled:opacity-20"
+                  title="توليد صورة بالذكاء الاصطناعي"
+                >
+                  {isGeneratingImage ? <Loader2 className="w-5 h-5 animate-spin" /> : <Wand2 className="w-5 h-5" />}
+                </button>
+
+                <button 
+                  type="submit" disabled={(!inputValue.trim() && !selectedImage && !linkInput.trim()) || isTyping}
+                  className="bg-gradient-to-r from-cyan-500 to-purple-600 text-white p-3.5 rounded-full shadow-lg hover:brightness-110 disabled:opacity-30 transition-all active:scale-90"
+                >
+                  {isTyping ? <StopCircle className="w-5 h-5" /> : <Send className="w-5 h-5 -rotate-90 rtl:rotate-180" />}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+};
+
+// --- Landing Page Component ---
+const LandingPage = ({ onStart }) => {
+  return (
+    <div dir="rtl" className="min-h-screen bg-slate-950 flex flex-col items-center justify-between text-white overflow-hidden relative font-sans">
+      
+      {/* Background Gradients */}
+      <div className="absolute inset-0 pointer-events-none">
+        <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] bg-cyan-500/10 blur-[120px] rounded-full"></div>
+        <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-purple-600/10 blur-[120px] rounded-full"></div>
+        <div className="absolute top-0 left-0 w-full h-full opacity-10 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:40px_40px]"></div>
+      </div>
+
+      <header className="relative z-10 pt-32 pb-16 px-6 text-center animate-in slide-in-from-top-10 fade-in duration-1000">
+        <div className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900/50 border border-slate-800 rounded-full mb-8 backdrop-blur-md">
+          <Sparkles className="w-4 h-4 text-cyan-400" />
+          <span className="text-xs font-bold tracking-widest text-slate-300 uppercase">الجيل القادم من الذكاء</span>
+        </div>
+        <h1 className="text-7xl md:text-9xl font-black mb-6 bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-600 bg-clip-text text-transparent drop-shadow-2xl">
+          Vortex AI
+        </h1>
+        <p className="text-xl md:text-2xl text-slate-400 font-medium mb-12 max-w-2xl mx-auto leading-relaxed">
+          تخطَّ حدود المستحيل مع مساعد ذكي يحلل الصور، الروابط، والنصوص في ثوانٍ معدودة.
+        </p>
+        
+        <button 
+          onClick={onStart}
+          className="group relative px-12 py-5 bg-white text-slate-950 rounded-full text-xl font-black shadow-2xl hover:shadow-cyan-500/20 hover:-translate-y-1 transition-all duration-300 overflow-hidden"
+        >
+          <span className="relative z-10 flex items-center gap-3">
+             🚀 ابدأ التجربة الآن
+          </span>
+          <div className="absolute inset-0 bg-cyan-400 translate-y-full group-hover:translate-y-0 transition-transform duration-300"></div>
+        </button>
+      </header>
+
+      <div className="relative z-10 flex flex-wrap justify-center gap-4 max-w-6xl px-6 pb-20">
+        <FeatureCard icon={<Zap className="w-6 h-6 text-cyan-400" />} title="ذكاء فائق" desc="استجابة فورية وحلول مبتكرة لكل تحدياتك." />
+        <FeatureCard icon={<Globe className="w-6 h-6 text-purple-400" />} title="تحليل الروابط" desc="أرسل أي رابط وسيقوم النظام بتلخيص محتواه لك." />
+        <FeatureCard icon={<Shield className="w-6 h-6 text-emerald-400" />} title="خصوصية تامة" desc="بياناتك محمية بأعلى معايير الأمان العالمية." />
+      </div>
+
+      <footer className="relative z-10 py-8 text-slate-600 text-xs tracking-widest uppercase border-t border-white/5 w-full text-center">
+        Powered by Vortex Quantum Engine © 2026
+      </footer>
+    </div>
+  );
+};
+
+const FeatureCard = ({ icon, title, desc }) => (
+  <div className="bg-slate-900/40 backdrop-blur-md border border-slate-800 p-8 rounded-[32px] w-full md:w-72 text-center hover:border-cyan-500/30 transition-all duration-500">
+    <div className="flex justify-center mb-6 p-4 bg-slate-800/50 w-fit mx-auto rounded-2xl text-cyan-400">{icon}</div>
+    <h3 className="text-lg font-bold text-white mb-3">{title}</h3>
+    <p className="text-slate-500 text-sm leading-relaxed">{desc}</p>
+  </div>
+);
+
+// --- Main App Entry ---
+export default function App() {
+  const [view, setView] = useState('landing');
+
+  return (
+    <>
+      <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;900&display=swap" rel="stylesheet" />
+      <style>{`
+        body { font-family: 'Cairo', sans-serif; background-color: #020617; }
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 10px; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .animate-in { animation: fadeIn 0.4s ease-out forwards; }
+      `}</style>
+      
+      {view === 'landing' ? (
+        <LandingPage onStart={() => setView('app')} />
+      ) : (
+        <ChatApp onExit={() => setView('landing')} />
+      )}
+    </>
+  );
+}
